@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASTD OG — Index & Checklist</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-badge" aria-hidden="true">★</div>
+        <div>
+          <h1>ASTD (OG) — Index &amp; Checklist</h1>
+          <p class="subtitle" id="meta-info">Chargement des unités...</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" class="btn btn-secondary" id="btn-export" title="Exporter votre progression en JSON">
+          Exporter (.json)
+        </button>
+        <label class="btn btn-secondary file-label" for="input-import" title="Importer une sauvegarde JSON">
+          Importer (.json)
+          <input type="file" id="input-import" accept="application/json,.json" hidden />
+        </label>
+      </div>
+    </div>
+
+    <nav class="tabs-bar" aria-label="Catégories d'unités">
+      <button type="button" class="tab-btn active" data-tab="available" id="tab-available">
+        <div class="tab-top">
+          <span class="tab-title">Disponibles</span>
+          <span class="tab-stats" id="stats-available">0 / 0 (0%)</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="progress-available" style="width: 0%"></div>
+        </div>
+      </button>
+
+      <button type="button" class="tab-btn" data-tab="exclusive" id="tab-exclusive">
+        <div class="tab-top">
+          <span class="tab-title">Exclusifs / Retired</span>
+          <span class="tab-stats" id="stats-exclusive">0 / 0 (0%)</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill progress-fill-excl" id="progress-exclusive" style="width: 0%"></div>
+        </div>
+      </button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="toolbar" aria-label="Filtres et recherche">
+      <div class="search-wrap">
+        <input
+          type="search"
+          id="search-input"
+          placeholder="Rechercher une unité (inclut toute sa lignée)..."
+          autocomplete="off"
+          aria-label="Rechercher une unité par nom"
+        />
+      </div>
+
+      <div class="filter-group" role="group" aria-label="Filtrer par rareté">
+        <span class="filter-label">Rareté</span>
+        <div class="pill-row" id="rarity-filters">
+          <button type="button" class="pill rarity-pill r3" data-rarity="3★">3★</button>
+          <button type="button" class="pill rarity-pill r4" data-rarity="4★">4★</button>
+          <button type="button" class="pill rarity-pill r5" data-rarity="5★">5★</button>
+          <button type="button" class="pill rarity-pill r6" data-rarity="6★">6★</button>
+          <button type="button" class="pill rarity-pill r7" data-rarity="7★">7★</button>
+        </div>
+      </div>
+
+      <div class="filter-group" role="group" aria-label="Filtrer par statut">
+        <span class="filter-label">Statut</span>
+        <div class="pill-row" id="status-filters">
+          <button type="button" class="pill active" data-status="all">Tous</button>
+          <button type="button" class="pill" data-status="missing">Manquants</button>
+          <button type="button" class="pill" data-status="owned">Possédés</button>
+          <button type="button" class="pill" data-status="incomplete">Lignée incomplète</button>
+        </div>
+      </div>
+
+      <div class="toolbar-right">
+        <label class="toggle-switch" title="Cliquer sur une carte coche/décoche directement sans ouvrir la modale">
+          <input type="checkbox" id="quick-check-toggle" />
+          <span class="toggle-slider"></span>
+          <span class="toggle-text">Cochage rapide</span>
+        </label>
+        <span class="result-count" id="result-count">0 unités</span>
+        <button type="button" class="btn-link" id="btn-reset-filters">Réinitialiser</button>
+      </div>
+    </section>
+
+    <div class="error-banner hidden" id="error-banner" role="alert"></div>
+
+    <section class="units-grid" id="units-grid" aria-live="polite"></section>
+
+    <div class="empty-state hidden" id="empty-state">
+      Aucune unité ne correspond aux filtres actifs.
+    </div>
+  </main>
+
+  <!-- Evolution Lineage Modal -->
+  <div class="modal-backdrop hidden" id="unit-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-dialog">
+      <header class="modal-header">
+        <div class="modal-title-wrap">
+          <h2 id="modal-title">Lignée évolutive</h2>
+          <span class="modal-subtitle" id="modal-subtitle"></span>
+        </div>
+        <button type="button" class="modal-close" id="modal-close" aria-label="Fermer">&times;</button>
+      </header>
+
+      <div class="modal-actions-bar">
+        <button type="button" class="btn btn-primary" id="btn-full-evo">
+          J'ai la Full Evo (Tout cocher)
+        </button>
+        <button type="button" class="btn btn-danger-outline" id="btn-uncheck-all">
+          Tout décocher
+        </button>
+        <a class="btn btn-secondary" id="modal-wiki-link" href="#" target="_blank" rel="noopener noreferrer">
+          Page Wiki &nearr;
+        </a>
+      </div>
+
+      <div class="modal-body" id="modal-lineage-container"></div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="js/app.js"></script>
+</body>
+</html>
