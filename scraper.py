@@ -252,10 +252,10 @@ def strip_html_comments(text: str) -> str:
     return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
 
 
-def extract_characterboxes(wikitext: str) -> list[tuple[str, str | None]]:
+def extract_characterboxes(wikitext: str, hub_name: str = "") -> list[tuple[str, str | None]]:
     """
     Parse {{Characterbox...}} templates from a hub page.
-    Skips shiny boxes and obvious non-unit boxes.
+    Skips shiny/skin boxes and obvious non-unit boxes.
     Returns list of (unit_title, fallback_rarity_or_none).
     """
     clean_wt = strip_html_comments(wikitext)
@@ -266,7 +266,7 @@ def extract_characterboxes(wikitext: str) -> list[tuple[str, str | None]]:
     for m in pattern.finditer(clean_wt):
         tpl_name = m.group(1).strip()
         tpl_lower = tpl_name.lower()
-        if "container" in tpl_lower or "shiny" in tpl_lower or "header" in tpl_lower:
+        if any(x in tpl_lower for x in ("container", "shiny", "header", "skin")):
             continue
 
         body = m.group(2)
@@ -280,10 +280,17 @@ def extract_characterboxes(wikitext: str) -> list[tuple[str, str | None]]:
             elif p:
                 positional.append(p)
 
-        # Determine unit page title
-        title = params.get("articlename") or params.get("name") or (positional[0] if positional else "")
-        title = re.sub(r"\[\[([^|\]]+)\|?[^\]]*\]\]", r"\1", title).strip()
+        disp_raw = params.get("name") or (positional[0] if positional else "")
+        art_raw = params.get("articlename") or disp_raw
+        disp_clean = re.sub(r"\[\[([^|\]]+)\|?[^\]]*\]\]", r"\1", disp_raw).strip()
+        title = re.sub(r"\[\[([^|\]]+)\|?[^\]]*\]\]", r"\1", art_raw).strip()
         if not title:
+            continue
+
+        # Skip skin entries (not distinct index units)
+        if "(skin)" in disp_clean.lower():
+            continue
+        if hub_name == "Capsules" and normalize_title(disp_clean).lower() != normalize_title(title).lower():
             continue
 
         # Determine fallback rarity from template name or Rarity param
@@ -333,15 +340,54 @@ def extract_overview_section(wikitext: str) -> str:
     return wikitext[:idx] if idx > 0 else wikitext[:1500]
 
 
-def extract_obtention(wikitext: str, unit_name: str, hub_sources: set[str], categories: list[str]) -> str:
-    """Extract a concise obtention summary (<= 200 chars)."""
+def extract_non_skin_overview(wikitext: str, unit_name: str) -> str:
+    """
+    Extract plain-text overview excluding evolution tables and sentences
+    describing skins, reskins, or shiny variants.
+    """
     overview_raw = extract_overview_section(wikitext)
-    # Remove collapsible evolution tables before extracting prose
     overview_no_table = re.sub(r"\{\|.*?\|\}", " ", overview_raw, flags=re.DOTALL)
     overview_no_table = re.sub(r"<span[^>]*>Show/Hide Evolution</span>", " ", overview_no_table, flags=re.IGNORECASE)
-    plain = strip_wikitext_markup(overview_no_table, unit_name)
 
-    sentences = re.split(r"(?<=[.!?])\s+", plain)
+    skin_sent_markers = (
+        "also has a skin",
+        "has a skin",
+        "skin named",
+        "skin called",
+        "shiny version",
+        "shiny variant",
+        "reskin of this unit",
+        "summer skin",
+        "winter skin",
+    )
+    plain = strip_wikitext_markup(overview_no_table, unit_name)
+    kept_sents: list[str] = []
+    prev_was_skin = False
+    for sent in re.split(r"(?<=[.!?])\s+", plain):
+        s = sent.strip()
+        if not s:
+            continue
+        sl = s.lower()
+        is_skin_sent = (
+            any(k in sl for k in skin_sent_markers)
+            or bool(re.match(r"^winter\s+.*?\bcan be obtained\b", sl))
+            or ("skin" in sl and not any(k in sl for k in ("evolv", "hero summon", "special summon", "legacy shop")))
+        )
+        # Drop immediate follow-up sentence referring to the skin ("It was only obtainable via...")
+        if not is_skin_sent and prev_was_skin and re.match(r"^(?:it|this skin|the skin|they)\b", sl):
+            is_skin_sent = True
+
+        prev_was_skin = is_skin_sent
+        if not is_skin_sent:
+            kept_sents.append(s)
+
+    return " ".join(kept_sents).strip()
+
+
+def extract_obtention(wikitext: str, unit_name: str, hub_sources: set[str], categories: list[str]) -> str:
+    """Extract a concise obtention summary (<= 200 chars)."""
+    plain = extract_non_skin_overview(wikitext, unit_name)
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", plain) if s.strip()]
     keywords = (
         "obtain",
         "summon",
@@ -371,22 +417,32 @@ def extract_obtention(wikitext: str, unit_name: str, hub_sources: set[str], cate
         "legacy",
         "gift",
     )
+
+    def clean_sentence(s: str) -> str:
+        s = re.sub(r"\s+(?:by\s+)?using\s*:?\s*$", ".", s, flags=re.IGNORECASE)
+        s = re.sub(r"\s+the\s+following\s*:?\s*$", ".", s, flags=re.IGNORECASE)
+        return s.strip()
+
     selected: list[str] = []
+    fallback_using: list[str] = []
     for s in sentences:
         sl = s.lower()
         if any(k in sl for k in keywords):
-            # Skip pure shiny/trivia sentences if we already have obtention info
-            if "shiny version" in sl and selected:
+            if re.search(r"(?:by\s+)?using\s*:?\s*$", sl):
+                fallback_using.append(clean_sentence(s))
                 continue
-            selected.append(s.strip())
+            selected.append(clean_sentence(s))
         if sum(len(x) for x in selected) >= 150:
             break
 
+    if not selected and fallback_using:
+        selected = fallback_using[:2]
+
     summary = " ".join(selected).strip()
     if not summary and len(sentences) > 1:
-        summary = sentences[1].strip()
+        summary = clean_sentence(sentences[1])
     elif not summary and sentences:
-        summary = sentences[0].strip()
+        summary = clean_sentence(sentences[0])
 
     if not summary:
         if "Retired Units" in hub_sources or any("retired" in c.lower() for c in categories):
@@ -406,66 +462,173 @@ def extract_obtention(wikitext: str, unit_name: str, hub_sources: set[str], cate
 
 
 def determine_rarity(categories: list[str], hub_rarity: str | None, wikitext: str) -> str:
+    cat_stars: list[str] = []
     for c in categories:
         m = re.search(r"Category:([3-7])-star characters", c, flags=re.IGNORECASE)
         if m:
-            return f"{m.group(1)}★"
+            star = f"{m.group(1)}★"
+            if star not in cat_stars:
+                cat_stars.append(star)
+
+    overview_m = re.search(r"\b([3-7])[- ]star\b", wikitext[:1200], flags=re.IGNORECASE)
+    overview_star = f"{overview_m.group(1)}★" if overview_m else None
+
+    if len(cat_stars) == 1:
+        return cat_stars[0]
+    if len(cat_stars) > 1:
+        if hub_rarity in cat_stars:
+            return hub_rarity
+        if overview_star in cat_stars:
+            return overview_star
+        return max(cat_stars, key=lambda r: RARITY_ORDER.get(r, 0))
+
     if hub_rarity in {"3★", "4★", "5★", "6★", "7★"}:
         return hub_rarity
-    m = re.search(r"\b([3-7])[- ]star\b", wikitext[:1200], flags=re.IGNORECASE)
-    if m:
-        return f"{m.group(1)}★"
+    if overview_star:
+        return overview_star
     return "?"
 
 
-def determine_category(hub_sources: set[str], categories: list[str], obtention: str, wikitext: str) -> str:
-    """Classify unit into 'available' or 'exclusive'."""
-    cats_lower = [c.lower() for c in categories]
-    overview_lower = strip_wikitext_markup(extract_overview_section(wikitext), "").lower()
-    obt_lower = obtention.lower()
+DIRECT_AVAIL_SOURCES = (
+    "hero summon",
+    "special summon",
+    "stardust",
+    "z-banner",
+    "banner z",
+    "banner x",
+    "banner y",
+    "banner g",
+    "gold summon",
+    "story mode",
+    "raid",
+    "gauntlet",
+    "trial",
+    "challenge",
+    "tower mode",
+    "infinite mode",
+    "beginner daily",
+    "daily reward",
+    "legacy shop",
+    "legacy token",
+    "special banner",
+    "star banner",
+)
 
-    is_retired = (
-        "Retired Units" in hub_sources
-        or any("retired" in c for c in cats_lower)
-        or "no longer obtainable" in overview_lower
-        or "is retired" in overview_lower
-        or "was retired" in overview_lower
-        or "unobtainable" in overview_lower
-    )
-    if is_retired:
-        return "exclusive"
 
-    is_exclusive_hub = bool(hub_sources & {"Event Units", "Star Pass Units", "Capsules", "Dungeons"})
-    is_exclusive_cat = any(
-        any(k in c for k in ("event", "star pass", "capsule", "dungeon"))
-        for c in cats_lower
-    )
+def classify_availability(
+    units_by_id: dict[str, dict[str, Any]],
+    unit_signals: dict[str, dict[str, Any]],
+) -> None:
+    """
+    Two-phase availability classifier:
+    1. Determine direct availability / exclusivity from per-unit templates, hubs, categories, and non-skin prose.
+    2. Propagate reachability along evolves_from edges so evolutions of farmable units (e.g. Ikki Potent (Awaken))
+       inherit availability unless explicitly restricted, and evolutions of exclusive-only units inherit exclusivity.
+    """
+    direct_avail: dict[str, bool] = {}
+    hard_limited: dict[str, bool] = {}
 
-    # Units in Legacy Shop, Hero Summon, Story, Raid, or Banner remain obtainable
-    still_farmable_markers = (
-        "hero summon",
-        "legacy shop",
-        "legacy token",
-        "story mode",
-        "raid",
-        "gold summon",
-        "z-banner",
-        "banner",
-        "currently obtainable",
-        "evolving",
-        "evolved from",
-    )
-    has_farmable_marker = any(m in overview_lower or m in obt_lower for m in still_farmable_markers)
-    # Note: "currently obtainable from the legacy shop" overrides past Star Pass / Event origin
-    if is_exclusive_hub or is_exclusive_cat:
-        if "legacy shop" in overview_lower or "hero summon" in overview_lower or "story mode" in overview_lower:
-            return "available"
-        return "exclusive"
+    for uid, u in units_by_id.items():
+        sig = unit_signals[uid]
+        wikitext: str = sig["wikitext"]
+        hub_sources: set[str] = sig["hub_sources"]
+        cats_lower: list[str] = [c.lower() for c in sig["categories"]]
+        ov_clean = extract_non_skin_overview(wikitext, u["name"]).lower()
 
-    if not has_farmable_marker and any(k in overview_lower for k in ("code", "limited time", "exclusive", "star pass", "capsule")):
-        return "exclusive"
+        ov_idx = wikitext.lower().find("overview")
+        head_l = (wikitext[:ov_idx] if ov_idx > 0 else wikitext[:300]).lower()
 
-    return "available"
+        has_unob_tpl = bool(re.search(r"\{\{unobtainable", head_l))
+        has_rot_tpl = "featuredunitrotation-in" in head_l or "featuredunitrotation-out" in head_l
+        is_legacy_shop = "legacy shop" in ov_clean or "legacy token" in ov_clean
+
+        is_retired_hub = "Retired Units" in hub_sources or any("retired" in c for c in cats_lower)
+        is_limited_hub = bool(hub_sources & {"Event Units", "Star Pass Units", "Capsules", "Dungeons"})
+        is_limited_cat = any(
+            any(k in c for k in ("event", "star pass", "capsule", "dungeon", "unobtainable"))
+            for c in cats_lower
+        )
+
+        is_unob_text = (
+            "(pvp)" in u["name"].lower()
+            or bool(re.search(r"only way to obtain .{0,40} was\b", ov_clean))
+            or any(
+                k in ov_clean
+                for k in (
+                    "no longer obtainable",
+                    "currently unobtainable",
+                    "is unobtainable",
+                    "only obtainable via trading",
+                    "only be obtained by trading",
+                    "only obtainable by trading",
+                    "only be obtained through trading",
+                    "only be obtained from trading",
+                    "was removed from the banner",
+                    "could only be obtained",
+                    "was only obtainable",
+                    "was obtainable",
+                    "could be obtained",
+                    "limited shop",
+                    "limited stock",
+                    "became limited unit",
+                    "leaderboard unit",
+                    "pvp reward",
+                    "pvp season",
+                    "rank in the pvp",
+                    "rank in pvp",
+                    "infinite mode leaderboard",
+                )
+            )
+        )
+
+        has_direct_source = any(src in ov_clean for src in DIRECT_AVAIL_SOURCES)
+        removed_from_summon = bool(re.search(r"(removed|retired)\s+from\s+(the\s+)?(hero\s+summon|banner)", ov_clean))
+        if removed_from_summon and not any(
+            s in ov_clean for s in ("legacy shop", "legacy token", "banner z", "z-banner", "special summon", "raid", "story mode")
+        ):
+            has_direct_source = False
+
+        is_direct_avail = (
+            is_legacy_shop
+            or (has_rot_tpl and not has_unob_tpl)
+            or (
+                has_direct_source
+                and not has_unob_tpl
+                and not is_unob_text
+                and not is_limited_hub
+                and not is_limited_cat
+                and not is_retired_hub
+            )
+        )
+        is_hard_limited = has_unob_tpl or is_limited_hub or is_limited_cat
+        is_direct_excl = (
+            has_unob_tpl or is_unob_text or is_limited_hub or is_limited_cat or is_retired_hub
+        ) and not is_direct_avail
+
+        direct_avail[uid] = is_direct_avail
+        hard_limited[uid] = is_hard_limited
+        u["category"] = "available" if is_direct_avail else ("exclusive" if is_direct_excl else "available")
+
+    # Phase 2: Fixed-point evolution reachability propagation
+    for _ in range(10):
+        changed = False
+        for uid, u in units_by_id.items():
+            pid = u["evolves_from"]
+            if not pid or direct_avail[uid]:
+                continue
+            parent = units_by_id.get(pid)
+            if not parent:
+                continue
+            if parent["category"] == "available" and not hard_limited[uid]:
+                if u["category"] != "available":
+                    u["category"] = "available"
+                    changed = True
+            elif parent["category"] == "exclusive":
+                if u["category"] != "exclusive":
+                    u["category"] = "exclusive"
+                    changed = True
+        if not changed:
+            break
 
 
 def extract_infobox_image(wikitext: str, unit_name: str) -> str | None:
@@ -711,7 +874,7 @@ def run_scraper(args: argparse.Namespace) -> int:
         if not wt:
             print(f"  ! Warning: could not fetch hub page '{hub_name}'")
             continue
-        boxes = extract_characterboxes(wt)
+        boxes = extract_characterboxes(wt, hub_name=hub_name)
         print(f"  - {hub_name}: {len(boxes)} entries")
         for title, box_rarity in boxes:
             nt = normalize_title(title)
@@ -740,12 +903,13 @@ def run_scraper(args: argparse.Namespace) -> int:
     pages, redirects = client.batch_query_pages(titles_list)
     print(f"  - Retrieved {len(pages)} existing canonical pages ({len(redirects)} redirects/normalizations)")
 
-    # Merge hub metadata across redirects
+    # Merge hub metadata across redirects (skip 'Capsules' on redirects since those are skin aliases)
     canon_hub_sources: dict[str, set[str]] = defaultdict(set)
     canon_hub_rarity: dict[str, str] = {}
     for raw_t, srcs in hub_sources_by_title.items():
         canon_t = normalize_title(redirects.get(raw_t, raw_t))
-        canon_hub_sources[canon_t].update(srcs)
+        filtered_srcs = srcs - {"Capsules"} if raw_t != canon_t else srcs
+        canon_hub_sources[canon_t].update(filtered_srcs)
     for raw_t, rar in hub_rarity_by_title.items():
         canon_t = normalize_title(redirects.get(raw_t, raw_t))
         canon_hub_rarity.setdefault(canon_t, rar)
@@ -776,6 +940,7 @@ def run_scraper(args: argparse.Namespace) -> int:
     units_by_id: dict[str, dict[str, Any]] = {}
     title_to_id: dict[str, str] = {}
     raw_evo_links: dict[str, tuple[set[str], set[str]]] = {}
+    unit_signals: dict[str, dict[str, Any]] = {}
     used_ids: set[str] = set()
 
     for page_obj in sorted(valid_pages, key=lambda p: p["title"]):
@@ -801,14 +966,13 @@ def run_scraper(args: argparse.Namespace) -> int:
         image_url = clean_fandom_image_url(raw_img)
 
         obtention = extract_obtention(wt, title, hub_srcs, cats)
-        category = determine_category(hub_srcs, cats, obtention, wt)
 
         units_by_id[uid] = {
             "id": uid,
             "name": title,
             "rarity": rarity,
             "image_url": image_url,
-            "category": category,
+            "category": "available",
             "obtention": obtention,
             "evolves_from": None,
             "evolves_to": [],
@@ -817,8 +981,14 @@ def run_scraper(args: argparse.Namespace) -> int:
         }
         title_to_id[nt] = uid
         raw_evo_links[uid] = parse_evolution_links(wt, title)
+        unit_signals[uid] = {
+            "wikitext": wt,
+            "categories": cats,
+            "hub_sources": hub_srcs,
+        }
 
     reconstruct_lineages(units_by_id, raw_evo_links, title_to_id, redirects)
+    classify_availability(units_by_id, unit_signals)
 
     units_list = sorted(
         units_by_id.values(),

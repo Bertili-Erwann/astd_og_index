@@ -700,10 +700,24 @@ body {
 
 .cat-pill {
   font-size: 10.5px;
+  font-weight: 600;
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--surface-2);
   color: var(--text-muted);
+  border: 1px solid transparent;
+}
+
+.cat-pill.cat-available {
+  background: rgba(34, 197, 94, 0.12);
+  color: #86efac;
+  border-color: rgba(34, 197, 94, 0.35);
+}
+
+.cat-pill.cat-exclusive {
+  background: rgba(168, 85, 247, 0.14);
+  color: #d8b4fe;
+  border-color: rgba(168, 85, 247, 0.38);
 }
 
 .evo-stage-obt {

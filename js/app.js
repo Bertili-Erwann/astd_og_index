@@ -346,8 +346,9 @@
       name.textContent = stage.name;
 
       const catBadge = document.createElement("span");
-      catBadge.className = "cat-pill";
-      catBadge.textContent = stage.category === "exclusive" ? "Exclusif / Retired" : "Disponible";
+      const isExcl = stage.category === "exclusive";
+      catBadge.className = `cat-pill ${isExcl ? "cat-exclusive" : "cat-available"}`;
+      catBadge.textContent = isExcl ? "Exclusif / Retired" : "Disponible";
 
       top.appendChild(badge);
       top.appendChild(name);
